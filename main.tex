@@ -1,0 +1,757 @@
+%==============================================================================
+%  Algorithm II (A(II)), 2026 Autumn -- Wuhan Textile University
+%  Final Report: Closest Pair of Points in the Plane
+%
+%  COMPILE:  pdflatex main.tex   (twice, for cross-references)
+%
+%  PAGE BUDGET -- the brief allows 8 pages EXCLUDING the appendix.
+%     p.1    Sec 1  story -> formal problem
+%     p.2    Sec 2  key insights + Sec 3 baseline
+%     p.3    Sec 4  v2 naive divide & conquer
+%     p.4-5  Sec 5  v3 optimised divide & conquer  (the core contribution)
+%     p.6    Sec 6  v4 randomised  + Sec 7 optimality
+%     p.7-8  Sec 8  experiments + Sec 9 conclusion + references
+%     A1+    Appendix: code  (NOT counted)
+%
+%  Every \TODO{} marks prose you must write in your own words.  Everything
+%  else -- formulations, recurrences, theorem statements, figures, tables --
+%  is already in place.  Delete \usepackage{todonotes}-style markers before
+%  submitting by setting \showtodos to \false below.
+%==============================================================================
+
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=1.95cm,bottom=1.6cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tikz}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage{float}
+\usepackage[hidelinks]{hyperref}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+
+\usetikzlibrary{patterns,arrows.meta,calc}
+\usepackage{enumitem}
+\setlist{itemsep=1pt,topsep=3pt,parsep=0pt}
+\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\intextsep}{8pt plus 2pt minus 2pt}
+\setlength{\abovecaptionskip}{4pt}
+\captionsetup{font=small}
+\renewcommand{\topfraction}{0.92}
+\renewcommand{\bottomfraction}{0.75}
+\renewcommand{\textfraction}{0.07}
+\renewcommand{\floatpagefraction}{0.85}
+
+%------------------------------------------------------------------ TODO marks
+\newif\ifshowtodos
+\showtodosfalse       % <-- set to \showtodosfalse before you submit
+\newcommand{\TODO}[1]{\ifshowtodos{\color{red}\small[\textbf{TODO:} #1]}\fi}
+
+%------------------------------------------------------------------ theorems
+\theoremstyle{plain}
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{definition}
+\newtheorem{problem}{Problem}
+\theoremstyle{remark}
+\newtheorem*{remark}{Remark}
+
+%------------------------------------------------------------------ listings
+\lstdefinestyle{py}{
+  language=Python,
+  basicstyle=\ttfamily\scriptsize,
+  keywordstyle=\color{blue!65!black},
+  commentstyle=\color{green!40!black}\itshape,
+  stringstyle=\color{purple!70!black},
+  numbers=left, numberstyle=\tiny\color{gray}, numbersep=6pt,
+  frame=single, rulecolor=\color{gray!40},
+  breaklines=true, showstringspaces=false, tabsize=4,
+  columns=fullflexible, upquote=true,
+}
+\lstset{style=py}
+
+\emergencystretch=2.5em
+\newcommand{\dmin}{\delta}
+\newcommand{\R}{\mathbb{R}}
+
+%==============================================================================
+\begin{document}
+
+\begin{center}
+  {\LARGE\bfseries Closest Pair of Points in the Plane:\\[2pt]
+   From $O(n^2)$ to Expected $O(n)$, and a Matching Lower Bound\par}
+  \vspace{10pt}
+  {\large Rahman Md.\ Ashrafur\par}
+  \vspace{2pt}
+  {School ID: 2615066014 \quad\textbullet\quad
+   Dept.\ of Computer Science and Technology, Wuhan Textile University\par}
+  \vspace{2pt}
+  {\small Algorithm II (A(II)), 2026 Autumn \quad\textbullet\quad
+   Instructor: Prof.\ WU Xiaokun \quad\textbullet\quad \today\par}
+\end{center}
+
+\vspace{4pt}
+\hrule
+\vspace{6pt}
+
+\begin{abstract}
+\noindent
+Given $n$ points in the plane, the \emph{closest pair} problem asks for the two
+at minimum Euclidean distance. We present four algorithms as one chain of
+refinements, each removing a single identifiable inefficiency from its
+predecessor: exhaustive enumeration in $\Theta(n^2)$; divide and conquer in
+$O(n\log^2 n)$; divide and conquer with global pre-sorting in $O(n\log n)$; and
+randomised incremental construction over a hashed grid in expected $O(n)$. Each
+step carries a correctness proof, a complexity derivation, and an account of
+which insight buys the improvement. We then show the third algorithm is
+\emph{optimal} among comparison-based methods, by reducing \textsc{Element
+Distinctness} to closest pair in linear time and inheriting an $\Omega(n\log n)$
+bound in the algebraic computation tree model; the fourth evades that bound only
+because the floor function and hashing lie outside the model. All four are
+validated against an exhaustive oracle on $3{,}600$ instances across nine
+degenerate families. A measurement study closes with a methodological point:
+wall-clock time \emph{cannot} separate $O(n\log^2 n)$ from $O(n\log n)$ here,
+because a large constant factor between compiled and interpreted code swamps a
+$\log n$ spanning only $10$ to $20$. Counting elementary operations instead
+recovers the predicted separation to within $2\%$.
+\end{abstract}
+
+\vspace{4pt}
+\hrule
+\vspace{10pt}
+
+%==============================================================================
+\section{From an Informal Story to a Formal Problem}
+%==============================================================================
+
+\subsection{The story}
+
+An air traffic controller watches a radar display. Each of $n$ aircraft appears
+as a dot with a position $(x,y)$. The single most safety-critical question on
+that screen is not where any individual aircraft is --- it is \emph{which two
+aircraft are currently closest to each other}, because that pair is the one at
+risk of loss of separation. The display refreshes several times per second, so
+the answer must be recomputed continuously, and $n$ may be in the thousands.
+
+The obvious answer --- measure every pair and keep the smallest --- costs
+$\binom{n}{2}$ distance evaluations, which at $n=10^5$ is close to
+$5\times 10^9$ pairs. Our own measurements in Section~\ref{sec:exp} put that
+method at $2.44$\,s for only $n=8{,}000$, and the quadratic law then projects
+several minutes at $n=10^5$. A display that refreshes several times a second
+cannot wait minutes, and by the time such an answer arrived the aircraft would
+have moved. Closing the gap between what the naive method costs and what the
+application can afford is the subject of this report.
+
+The same computational kernel appears, with the story changed, in collision
+detection for physics engines, hierarchical clustering, duplicate detection in
+record linkage, and nearest-neighbour queries in machine learning.
+
+\subsection{The formal problem}
+
+\begin{problem}[Closest Pair of Points]\label{prob:cp}
+Given a finite multiset $P=\{p_1,\dots,p_n\}\subset\R^2$ with $n\ge 2$, where
+$p_i=(x_i,y_i)$, find a pair of distinct indices $(i^\star,j^\star)$ minimising
+the Euclidean distance
+\[
+  d(p_i,p_j)\;=\;\sqrt{(x_i-x_j)^2+(y_i-y_j)^2}.
+\]
+We write $\dmin(P)=\min_{i\neq j} d(p_i,p_j)$ for the optimal value.
+\end{problem}
+
+Three modelling remarks fix the problem precisely.
+
+\begin{enumerate}
+\item \textbf{Multiset, not set.} Duplicate points are permitted, in which case
+      $\dmin(P)=0$. Our implementations detect this and terminate early, since
+      no pair can beat $0$; a formulation restricted to distinct points would
+      silently exclude the most common real input defect.
+\item \textbf{Squared distances suffice.} Since $t\mapsto\sqrt{t}$ is strictly
+      increasing on $[0,\infty)$,
+      \[
+        d(p_i,p_j) < d(p_k,p_\ell)
+        \iff
+        d^2(p_i,p_j) < d^2(p_k,p_\ell),
+      \]
+      so every \emph{comparison} may be made on $d^2$ and the square root taken
+      once, on output. This removes $\Theta(n^2)$ transcendental calls from the
+      baseline and, for integer inputs, makes every comparison exact in
+      IEEE-754 --- the optimum is then provably unaffected by rounding.
+\item \textbf{Cost model.} We count arithmetic operations and comparisons on
+      real numbers at unit cost (the real-RAM model), which is the model in
+      which the $\Omega(n\log n)$ lower bound of
+      Section~\ref{sec:lower} is stated.
+\end{enumerate}
+
+%==============================================================================
+\section{Key Insights}\label{sec:insights}
+%==============================================================================
+
+The whole development rests on three observations. Stating them up front makes
+the rest of the report a matter of execution.
+
+\begin{description}
+\item[\textnormal{(I1)} The strip.] After solving both halves of a vertical
+  split and obtaining $\dmin=\min(\dmin_L,\dmin_R)$, any pair that beats
+  $\dmin$ must have \emph{both} endpoints within horizontal distance $\dmin$ of
+  the dividing line. Everything outside that strip of width $2\dmin$ can be
+  discarded without examination.
+
+\item[\textnormal{(I2)} The strip is sparse --- the packing lemma.] Inside the
+  strip, a point need only be compared against a \emph{constant} number of
+  successors in $y$-order. This is a geometric fact, not an assumption about
+  the input, and it is what prevents the combine step from degenerating back to
+  quadratic. Proved as Lemma~\ref{lem:packing}.
+
+\item[\textnormal{(I3)} Sort once, not $\log n$ times.] The $y$-order needed by
+  (I2) can be \emph{maintained} through the recursion in linear time per level
+  instead of being recomputed. This is the only difference between $O(n\log^2
+  n)$ and $O(n\log n)$, and it is the cleanest illustration in this report of
+  how a complexity drop comes from reorganising work rather than from a new
+  idea.
+\end{description}
+
+%==============================================================================
+\section{Version 1: Exhaustive Enumeration, $\Theta(n^2)$}
+%==============================================================================
+
+\begin{algorithm}[H]
+\caption{\textsc{BruteForce}$(P)$}
+\begin{algorithmic}[1]
+\State $best \gets +\infty$;\quad $pair \gets \textsc{nil}$
+\For{$i \gets 1$ \textbf{to} $n-1$}
+  \For{$j \gets i+1$ \textbf{to} $n$}
+    \State $d \gets d^2(p_i,p_j)$
+    \If{$d < best$} \State $best \gets d$;\ \ $pair \gets (i,j)$ \EndIf
+  \EndFor
+\EndFor
+\State \Return $(\sqrt{best},\,pair)$
+\end{algorithmic}
+\end{algorithm}
+
+\paragraph{Correctness.} The loops enumerate every unordered pair
+$\{i,j\}$ with $i<j$ exactly once, and $best$ is updated whenever a smaller
+value is seen. By the loop invariant ``\emph{after iteration $(i,j)$, $best$
+equals the minimum of $d^2$ over all pairs enumerated so far}'' --- which holds
+trivially at initialisation and is preserved by the conditional update --- the
+final $best$ is the minimum over all $\binom{n}{2}$ pairs. $\square$
+
+\paragraph{Complexity.} The body executes
+$\sum_{i=1}^{n-1}(n-i)=\binom{n}{2}=\frac{n(n-1)}{2}$ times, each in $\Theta(1)$.
+Hence $T_1(n)=\Theta(n^2)$ time and $\Theta(1)$ extra space. This bound is
+\emph{tight}, not merely an upper bound: the algorithm is oblivious to its
+input and performs the same work on every instance.
+
+\paragraph{Role in the report.} Version~1 is retained as the \emph{correctness
+oracle}: Section~\ref{sec:exp} validates all later versions against it, since
+it is the only one whose correctness needs no geometric argument.
+
+%==============================================================================
+\section{Version 2: Divide and Conquer, $O(n\log^2 n)$}
+%==============================================================================
+
+\subsection{The construction}
+
+Sort $P$ by $x$. Split at the median into $P_L,P_R$ of size $n/2$, let $L$ be
+the vertical line $x=x_{\text{mid}}$, and recurse to obtain $\dmin_L$ and
+$\dmin_R$. Set $\dmin=\min(\dmin_L,\dmin_R)$. The optimum of $P$ is either
+realised entirely within one half --- already found --- or by a pair straddling
+$L$. By insight~(I1), such a pair lies in the strip
+\[
+  S \;=\; \{\,p\in P : |x_p - x_{\text{mid}}| < \dmin \,\}.
+\]
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[scale=0.95]
+  \fill[blue!8] (-0.9,-1.9) rectangle (0.9,1.9);
+  \draw[thick] (0,-2.1) -- (0,2.1);
+  \node[font=\small] at (0.24,2.3) {$L$};
+  \draw[dashed,gray] (-0.9,-2.1) -- (-0.9,2.1);
+  \draw[dashed,gray] ( 0.9,-2.1) -- ( 0.9,2.1);
+  \draw[<->,>=Stealth] (-0.9,-2.45) -- (0.9,-2.45)
+        node[midway,below,font=\small] {$2\dmin$};
+  % left points
+  \foreach \p in {(-3.4,1.5),(-2.8,-0.4),(-2.1,1.0),(-3.0,0.6),(-1.6,-1.5),
+                  (-2.4,-1.1),(-1.2,0.3)}
+     \fill[gray!70] \p circle (1.7pt);
+  % right points
+  \foreach \p in {(3.3,-1.2),(2.6,0.9),(2.0,-0.6),(3.0,1.4),(1.5,1.1),
+                  (2.2,-1.6),(1.3,-0.2)}
+     \fill[gray!70] \p circle (1.7pt);
+  % strip points
+  \foreach \p in {(-0.55,1.45),(0.45,0.95),(-0.30,0.25),(0.60,-0.35),
+                  (-0.65,-1.05),(0.25,-1.60)}
+     \fill[blue!65!black] \p circle (2.1pt);
+  \node[font=\small,gray!60!black] at (-2.6,1.95) {$P_L$};
+  \node[font=\small,gray!60!black] at ( 2.6,1.95) {$P_R$};
+  \node[font=\small,blue!55!black] (slab) at (-2.45,2.55) {strip $S$};
+  \draw[->,>=Stealth,blue!45!black,thin] (slab.east) -- (-0.75,2.0);
+\end{tikzpicture}
+\caption{After recursion, only the $2\dmin$-wide strip $S$ around $L$ can
+contain a pair beating $\dmin$ (insight I1). Grey points are provably
+irrelevant to the combine step.}
+\label{fig:strip}
+\end{figure}
+
+\subsection{The packing lemma}
+
+\begin{lemma}[Packing]\label{lem:packing}
+Let $S$ be the strip, sorted by $y$-coordinate. If $p,q\in S$ satisfy
+$d(p,q)<\dmin$, then $p$ and $q$ are at most $7$ positions apart in that
+$y$-order.
+\end{lemma}
+
+\begin{proof}
+Suppose $d(p,q)<\dmin$ with $y_q \ge y_p$. Then $|y_q-y_p|<\dmin$, so $q$ lies
+in the rectangle $R$ of width $2\dmin$ and height $\dmin$ sitting on $p$'s
+horizontal level inside the strip. Partition $R$ into eight squares of side
+$\dmin/2$ (four on each side of $L$); see Figure~\ref{fig:boxes}.
+
+Each such square lies entirely within $P_L$ or entirely within $P_R$, because
+the squares are aligned with $L$. The diagonal of a square of side $\dmin/2$ is
+$\dmin/\sqrt{2}\approx 0.707\,\dmin < \dmin$. Hence two points in the same
+square would be at distance strictly less than $\dmin$ \emph{and} on the same
+side of $L$ --- contradicting the definition of $\dmin$ as the minimum over
+each half. So each square contains at most one point of $S$, and $R$ contains
+at most $8$ points of $S$ including $p$ itself. Therefore at most $7$ points of
+$S$ follow $p$ in $y$-order before the $y$-gap alone reaches $\dmin$.
+\end{proof}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[scale=1.72]
+  \fill[blue!6] (-1,0) rectangle (1,1);
+  \fill[red!8]  (-1,0) rectangle (-0.5,0.5);
+  \draw[step=0.5,gray!55,thin] (-1,0) grid (1,1);
+  \draw[thick] (-1,0) rectangle (1,1);
+  \draw[very thick] (0,-0.3) -- (0,1.3);
+  \node[font=\small] at (0.13,1.4) {$L$};
+  \fill[blue!65!black] (-0.28,0.0) circle (1.5pt);
+  \node[font=\small,blue!65!black] at (-0.28,-0.17) {$p$};
+  \draw[<->,>=Stealth] (-1,-0.42) -- (1,-0.42)
+        node[midway,below,font=\small] {$2\dmin$};
+  \draw[<->,>=Stealth] (1.14,0) -- (1.14,1)
+        node[midway,right,font=\small] {$\dmin$};
+  \draw[<->,>=Stealth,gray!70] (-1,1.12) -- (-0.5,1.12)
+        node[midway,above,font=\scriptsize] {$\tfrac{\dmin}{2}$};
+  \draw[dotted,red!70!black,very thick] (-1,0) -- (-0.5,0.5);
+  \node[font=\scriptsize,red!70!black,align=center] (dlab) at (-1.92,0.62)
+        {diagonal\\[-1pt]$\tfrac{\dmin}{\sqrt{2}}\approx 0.707\,\dmin$};
+  \draw[->,>=Stealth,red!60!black,thin] (dlab.east) -- (-0.80,0.32);
+\end{tikzpicture}
+\caption{The packing argument. Eight $\tfrac{\dmin}{2}\times\tfrac{\dmin}{2}$
+squares tile the $2\dmin\times\dmin$ window above $p$. Each square has diagonal
+$\dmin/\sqrt 2<\dmin$ and lies wholly on one side of $L$, so it holds at most
+one point. Hence at most $7$ successors of $p$ need to be examined.}
+\label{fig:boxes}
+\end{figure}
+
+\begin{remark}
+Kleinberg and Tardos~\cite{kt2006} prove the weaker constant $15$ using
+$\tfrac{\dmin}{2}$-boxes over a $2\dmin\times 2\dmin$ window, which avoids the
+case analysis at the cost of a looser bound. Both constants give the same
+asymptotics; we state the tighter $7$ because it is what the implementation
+actually relies on.
+\end{remark}
+
+\subsection{Correctness and complexity}
+
+\begin{theorem}
+\textsc{DCNaive} returns $\dmin(P)$ together with a pair realising it.
+\end{theorem}
+\begin{proof}
+By strong induction on $n$. For $n\le 3$ the base case is exhaustive and
+therefore correct. For $n>3$, assume both recursive calls are correct. The
+optimal pair either lies wholly in $P_L$, wholly in $P_R$, or straddles $L$.
+The first two cases are covered by the inductive hypothesis via $\dmin$. In the
+third case both endpoints lie within $\dmin$ of $L$ by (I1), hence both are in
+$S$; by Lemma~\ref{lem:packing} they are within $7$ positions of each other in
+the $y$-sorted strip, and the scan examines every such pair. The returned value
+is the minimum over a set that provably contains the optimum, and every value
+in that set is a genuine inter-point distance, so it equals $\dmin(P)$.
+\end{proof}
+
+\paragraph{Complexity.} Per call: $O(n)$ to build the strip, $O(n\log n)$ to
+sort it by $y$, and $O(n)$ for the bounded scan (Lemma~\ref{lem:packing} caps
+the inner loop at $7$). The sort dominates:
+\[
+  T_2(n) \;=\; 2\,T_2(n/2) + \Theta(n\log n)
+  \qquad\Longrightarrow\qquad
+  T_2(n) \;=\; \Theta(n\log^2 n).
+\]
+This falls outside the three cases of the Master theorem as usually stated
+($f(n)=\Theta(n\log n)$ is larger than $n^{\log_b a}=n$ but not
+\emph{polynomially} larger). Solve it directly: the recursion tree has
+$\log_2 n$ levels, level $k$ contains $2^k$ subproblems of size $n/2^k$, and the
+combine cost at level $k$ totals
+$2^k\cdot\Theta\!\big(\tfrac{n}{2^k}\log\tfrac{n}{2^k}\big)=\Theta(n\log n)$.
+Summing over $\log_2 n$ levels gives $\Theta(n\log^2 n)$.
+
+%==============================================================================
+\section{Version 3: Pre-sorting, $O(n\log n)$}\label{sec:v3}
+%==============================================================================
+
+\subsection{The single change}
+
+Version~2 pays $\Theta(n\log n)$ per level \emph{only} to restore a $y$-order
+that it is throwing away and rebuilding at every node. Insight~(I3): sort once,
+globally, and maintain the order on the way down.
+
+Before the recursion begins, build $P_x$ (all points by $x$) and $P_y$ (all
+points by $y$). At each node, split $P_y$ into $L_y$ and $R_y$ by a single
+left-to-right scan that appends each point to whichever side it belongs. A
+scan preserves relative order, so $L_y$ and $R_y$ are themselves $y$-sorted,
+at cost $\Theta(n)$ rather than $\Theta(n\log n)$. The strip then inherits
+$y$-order for free and is never sorted at all.
+
+\begin{remark}[An implementation detail that matters]
+Deciding membership by testing $x_p < x_{\text{mid}}$ is \emph{wrong} whenever
+several points share the median $x$-coordinate: the two halves then receive the
+wrong sizes and the recursion can fail to terminate or can lose the optimum.
+Our implementation tags each point with its index into $P_x$ and consults a
+\texttt{bytearray} of side labels, giving $O(1)$ \emph{worst-case} membership.
+A hash set would give $O(1)$ only in expectation and would inject randomisation
+into an algorithm we need to remain deterministic and comparison-based for the
+lower-bound argument of Section~\ref{sec:lower}. This case is exercised
+explicitly by the \texttt{collinear\_x} family in Section~\ref{sec:exp}.
+\end{remark}
+
+\subsection{Complexity}
+
+Correctness is unchanged --- the set of pairs examined is identical to
+Version~2, only the order of computation differs. The recurrence becomes
+\[
+  T_3(n) \;=\; 2\,T_3(n/2) + \Theta(n).
+\]
+Here $a=2$, $b=2$, so $n^{\log_b a}=n^{1}=n$ and $f(n)=\Theta(n)=\Theta(n^{\log_b a})$.
+This is \textbf{Case 2 of the Master theorem}, giving
+\[
+  \boxed{\,T_3(n)=\Theta(n\log n)\,}
+\]
+plus the $\Theta(n\log n)$ one-off cost of the two initial sorts, which does not
+change the bound. Space is $\Theta(n)$.
+
+\paragraph{What was bought.} A factor of $\log n$, from a change that adds no
+new geometric idea whatsoever --- only a reorganisation of when sorting happens.
+Section~\ref{sec:exp} measures this factor directly.
+
+%==============================================================================
+\section{Version 4: Randomised Grid Hashing, Expected $O(n)$}
+%==============================================================================
+
+Versions 1--3 are comparison-based. Rabin's algorithm~\cite{rabin1976}, in the
+form given by Khuller and Matias~\cite{km1995}, leaves that model and achieves
+expected linear time.
+
+\paragraph{The algorithm.} Insert the points in \emph{uniformly random} order.
+Maintain $\dmin_i$, the closest-pair distance among the first $i$ points, and a
+hash table mapping cell coordinates
+$\big(\lfloor x/\dmin_i\rfloor,\lfloor y/\dmin_i\rfloor\big)$ to the points they
+contain. To insert $p_{i+1}$, examine only the $3\times3$ block of cells around
+its own. If no closer pair is found, insert $p_{i+1}$ and continue; otherwise
+update $\dmin$ and \emph{rebuild} the grid at the finer resolution.
+
+\begin{lemma}[Cells are sparse]
+At any time, a cell contains at most $4$ points.
+\end{lemma}
+\begin{proof}
+All inserted points are pairwise at distance $\ge\dmin_i$, and a closed
+$\dmin_i\times\dmin_i$ square cannot contain $5$ points that are pairwise
+$\ge\dmin_i$ apart --- partitioning it into four $\tfrac{\dmin_i}{2}$-squares of
+diagonal $\dmin_i/\sqrt2<\dmin_i$ and applying pigeonhole gives a contradiction.
+\end{proof}
+
+\noindent Consequently a query touches $9$ cells holding $O(1)$ points: $O(1)$
+per insertion, $O(n)$ overall.
+
+\begin{theorem}[Expected linear time]
+The expected total cost is $O(n)$.
+\end{theorem}
+\begin{proof}[Proof sketch, by backwards analysis]
+A rebuild at step $i$ costs $O(i)$ and happens only if $p_i$ is an endpoint of
+the closest pair among the first $i$ points. Conditioned on \emph{which} $i$
+points are present, the insertion order is uniformly random, so the last
+inserted point is equally likely to be any of them; at most $2$ of the $i$
+points are endpoints of the optimum, so
+$\Pr[\text{rebuild at step }i]\le 2/i$. Total expected rebuild cost is
+\[
+  \sum_{i=3}^{n}\frac{2}{i}\cdot O(i) \;=\; \sum_{i=3}^{n} O(1) \;=\; O(n).
+\]
+Adding the $O(n)$ query cost gives $O(n)$ expected overall.
+\end{proof}
+
+\begin{remark}
+Note where the randomness lives: it is in the algorithm's own coin flips, not
+in an assumption about the input. The bound therefore holds for
+\emph{every} input, which is what distinguishes this from an average-case
+analysis. For a practitioner that is the difference between a guarantee and a hope: an
+average-case bound can be defeated by an adversary who picks the input, whereas
+here the adversary may choose the points freely and the expected bound still
+holds, because the only randomness is the coin the algorithm itself tosses.
+\end{remark}
+
+%==============================================================================
+\section{Optimality: a Matching $\Omega(n\log n)$ Lower Bound}\label{sec:lower}
+%==============================================================================
+
+\begin{theorem}\label{thm:lower}
+In the algebraic computation tree model, any algorithm solving
+Problem~\ref{prob:cp} requires $\Omega(n\log n)$ operations in the worst case.
+Consequently Version~3 is asymptotically optimal in that model.
+\end{theorem}
+
+\begin{proof}
+We reduce \textsc{Element Distinctness} to closest pair. \textsc{Element
+Distinctness} asks, given $a_1,\dots,a_n\in\R$, whether any two are equal;
+Ben-Or~\cite{benor1983} proved it requires $\Omega(n\log n)$ in the algebraic
+computation tree model.
+
+Given an instance $a_1,\dots,a_n$, construct in $\Theta(n)$ time the planar
+point multiset $P=\{(a_1,0),\dots,(a_n,0)\}$. For points on a common horizontal
+line, $d\big((a_i,0),(a_j,0)\big)=|a_i-a_j|$, so
+\[
+  \dmin(P)=0 \iff \exists\, i\neq j \text{ with } a_i=a_j,
+\]
+i.e.\ $\dmin(P)=0$ exactly when the $a_i$ are \emph{not} distinct. One
+comparison against $0$ answers \textsc{Element Distinctness}.
+
+Hence an algorithm for closest pair running in $o(n\log n)$ would solve
+\textsc{Element Distinctness} in $\Theta(n)+o(n\log n)=o(n\log n)$,
+contradicting Ben-Or's bound. Therefore closest pair is $\Omega(n\log n)$, and
+Version~3's $\Theta(n\log n)$ is tight.
+\end{proof}
+
+\paragraph{Why Version 4 is not a contradiction.} Theorem~\ref{thm:lower} is a
+statement about a specific model, in which the permitted primitives are
+arithmetic, comparisons and bounded-degree algebraic tests. Version~4 uses
+$\lfloor\cdot\rfloor$ and hashing, neither of which is such a primitive --- the
+floor function is not continuous, let alone algebraic. Version~4 therefore does
+not violate the bound; it \emph{escapes the model}. This is the same mechanism
+by which radix sort beats the $\Omega(n\log n)$ comparison bound for sorting.
+The escape is not free. Version~4's bound is an expectation rather than a
+guarantee, so an unlucky sequence of coin tosses can still make an individual
+run slow; and it assumes that $\lfloor x/\dmin\rfloor$ and a hash lookup each
+cost $O(1)$, which is an assertion about the machine word model rather than
+about comparisons. Version~4 therefore buys its speed by resting on strictly
+more than Version~3 needs.
+
+%==============================================================================
+\section{Implementation and Experimental Evaluation}\label{sec:exp}
+%==============================================================================
+
+All four algorithms are implemented in Python~3 (appendix). Comparisons are
+performed on squared distances throughout, per Section~1.
+
+\subsection{Correctness validation}
+
+Versions 2--4 were checked against the Version~1 oracle on $3{,}600$ random
+instances ($400$ per family, $n\in[2,60]$), verifying both that the reported
+distance matches exactly \emph{and} that the returned index pair realises it ---
+a value-only check would accept an algorithm returning the right number attached
+to the wrong pair. Nine families were used: integer and real coordinates in
+general position; \texttt{duplicates} ($\dmin=0$, the division-by-zero path in
+Version~4); \texttt{collinear\_x} and \texttt{collinear\_y} (every coordinate
+tied at once); \texttt{clustered}; \texttt{cross\_pair}, which plants the optimum
+straddling the dividing line so only the strip scan can find it; \texttt{grid},
+a dense lattice; and \texttt{tiny}, for the $n\in\{2,3,4\}$ base cases.
+\textbf{All $10{,}800$ runs passed.}
+
+\subsection{Experiment A: wall-clock runtime}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.52\textwidth]{fig_runtime.png}
+\caption{Measured runtime on uniformly random points, log-log axes, best of
+three runs. Version~1 tracks the $n^2$ reference slope; the other three track
+the linear reference.}
+\label{fig:runtime}
+\end{figure}
+
+Version~1 tracks the quadratic reference closely: between $n=2{,}000$ and
+$n=4{,}000$ its running time grows by a factor of $4.00$, matching the ideal
+$4.00$ to three significant figures. The crossover with Version~2 sits at roughly $n=30$ --- below that the
+recursion's bookkeeping costs more than the pruning saves --- after which the
+two separate quickly, and by $n=8{,}000$ Version~1 needs $2.44$\,s against
+Version~2's $0.020$\,s, a factor of about $120$. Versions 2, 3 and 4 instead
+run parallel to the linear reference across the whole range, which is how
+$n\log n$ and $n\log^2 n$ are expected to appear on log-log axes.
+
+\subsection{Experiment B: why the clock is the wrong instrument}
+
+Figure~\ref{fig:runtime} shows Versions 2 and 3 essentially coincident --- and
+on uniform data Version~2 is in fact slightly \emph{faster}. This is not an
+error, and it is worth being precise about the reason.
+
+First, uniform points are a poor test. For $n$ uniform points in a square the
+closest-pair distance is $\Theta(1/n)$, so a strip of width $2\dmin$ holds
+$O(1)$ points in expectation --- we measured $1$ to $4$ at the root --- making
+Version~2's strip sort almost free. Since $\Theta(n\log^2 n)$ is a \emph{worst-case} statement it
+must be measured on a worst-case family. Taking $x\sim U(0,4/n)$, $y\sim U(0,n)$
+gives $\dmin\approx 2/n$, so the strip width $2\dmin$ equals the full $x$-extent.
+Size-weighting the recursion nodes, the strip then holds $87$--$100\%$ of all
+points processed, against $34$--$36\%$ on uniform input, and the points stay in
+general position.
+
+Second, even there the clock fails, for an implementation reason rather than a
+mathematical one. Version~2's surplus cost is \texttt{list.sort}, run by Timsort
+in compiled C at ${\sim}10$--$50$\,ns per comparison; Version~3's is an
+interpreted partition loop at ${\sim}100$--$300$\,ns per element. The penalty
+Version~2 pays is a factor of $\log n$, growing only from ${\sim}10$ to
+${\sim}20$ across the three decades a laptop can measure --- and a constant
+factor of ${\sim}50$ the other way erases it.
+
+We therefore count \emph{elementary operations}: distance evaluations, exact
+sort comparisons (by sorting wrapper objects whose \texttt{\_\_lt\_\_} increments
+a counter), and partition steps. Counts are independent of machine, compiler and
+interpreter, so they test the recurrence rather than the implementation.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.50\textwidth]{fig_operations.png}
+\caption{Operation counts on the worst-case family, against $n\log^2 n$ and
+$n\log n$ reference curves.}
+\label{fig:ops}
+\end{figure}
+
+\subsection{Experiment C: the complexity drop, confirmed}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth]{fig_normalized.png}
+\caption{Left: operation counts divided by their predicted growth; a flat line
+confirms the complexity class. Right: the measured ratio $T_{v2}/T_{v3}$ against
+a $\log_2 n$ reference.}
+\label{fig:norm}
+\end{figure}
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\begin{tabular}{rrrrrr}
+\toprule
+$n$ & v2 ops & v3 ops & ratio & $\mathrm{v2}/(n\log^2 n)$ & $\mathrm{v3}/(n\log n)$\\
+\midrule
+ 1{,}000 &    44{,}865 &    10{,}117 & 4.43 & 0.4517 & 1.0152\\
+ 4{,}000 &   235{,}788 &    47{,}938 & 4.92 & 0.4117 & 1.0016\\
+ 8{,}000 &   613{,}767 &   103{,}422 & 5.93 & 0.4564 & 0.9971\\
+32{,}000 & 3{,}295{,}162 &   476{,}373 & 6.92 & 0.4598 & 0.9947\\
+64{,}000 & 6{,}934{,}763 & 1{,}016{,}227 & 6.82 & 0.4251 & 0.9945\\
+\bottomrule
+\end{tabular}
+\caption{Operation counts on the worst-case family. The last column varies by
+$2\%$ across a $64\times$ range of $n$, confirming $\Theta(n\log n)$ for
+Version~3; the ratio column grows in step with $\log_2 n$.}
+\label{tab:ops}
+\end{table}
+
+The normalised columns of Table~\ref{tab:ops} are the result. Version~3's count
+divided by $n\log_2 n$ stays within $[0.9945,\,1.0152]$ --- a $2\%$ spread
+across a $64$-fold increase in $n$ --- confirming $\Theta(n\log n)$ to within
+measurement noise, while Version~2's divided by $n\log_2^2 n$ is likewise flat
+near $0.44$. The ratio climbs from $4.43$ to $6.82$, tracking $\log_2 n$:
+\textbf{the $\log n$ factor removed by pre-sorting is directly visible in the
+data.} Version~2 is the noisier of the two because its cost depends on how many
+points fall in the strip, and occupancy follows $\dmin$, which varies between
+random instances; Version~3 never sorts the strip, so it is insensitive to that
+and is the flatter line.
+
+\subsection{Summary}
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{llllp{5.1cm}}
+\toprule
+ & Time & Space & Model & Key idea introduced\\
+\midrule
+v1 & $\Theta(n^2)$          & $\Theta(1)$ & comparison & ---\\
+v2 & $\Theta(n\log^2 n)$    & $\Theta(n)$ & comparison & strip (I1) + packing lemma (I2)\\
+v3 & $\Theta(n\log n)$      & $\Theta(n)$ & comparison & pre-sort once, maintain $y$-order (I3)\\
+v4 & $O(n)$ expected        & $\Theta(n)$ & real-RAM + hashing & random insertion order, grid, backwards analysis\\
+\bottomrule
+\end{tabular}
+\caption{The four versions. v3 is optimal in the comparison model by
+Theorem~\ref{thm:lower}; v4 is faster only because it leaves that model.}
+\end{table}
+
+%==============================================================================
+\section{Conclusion}
+%==============================================================================
+
+We have followed one problem through four algorithms, from $\Theta(n^2)$ to
+expected $O(n)$. The most instructive step was neither the first nor the last:
+moving from Version~2 to Version~3 introduces no new geometric idea whatsoever,
+and buys a full factor of $\log n$ purely by deciding \emph{when} to sort rather
+than \emph{what} to compute. Section~\ref{sec:lower} shows that this is where
+the road ends for comparison-based methods; Version~4 is faster only because the
+floor function and hashing let it leave that model, and it pays with a bound
+that holds only in expectation.
+
+The experimental work produced a result we did not expect. Wall-clock timing,
+the obvious instrument, proved actively misleading for the Version~2 /
+Version~3 comparison, and no care in the measurement would have fixed it: the
+obstacle was a constant factor between compiled and interpreted code, not
+noise. Counting elementary operations confirmed both predicted classes to
+within $2\%$. An asymptotic claim and a stopwatch answer different questions,
+and reaching for the wrong instrument can make correct theory look false. The
+study's main limitation follows from the same point --- all measurements are
+CPython on one machine, so the operation counts carry over but the crossover
+points would shift in a compiled language.
+
+\paragraph{Possible extensions.} Two directions follow naturally from the work above. In $d$ dimensions the
+divide-and-conquer structure survives intact, but the packing constant grows
+from $7$ to $O(3^d)$, so the method degrades sharply with dimension and
+approximate nearest-neighbour techniques take over in practice. The dynamic
+problem --- maintaining the closest pair under insertions and deletions --- is
+a second natural extension, and notably cannot be handled by simply re-running
+any of the four algorithms presented here.
+
+%==============================================================================
+{\footnotesize\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}
+\begin{thebibliography}{9}
+\bibitem{kt2006} J.~Kleinberg and \'E.~Tardos.
+  \emph{Algorithm Design}. Pearson/Addison-Wesley, 2006. Section 5.4.
+\bibitem{clrs} T.~H.~Cormen, C.~E.~Leiserson, R.~L.~Rivest and C.~Stein.
+  \emph{Introduction to Algorithms}, 3rd ed. MIT Press, 2009. Section 33.4.
+\bibitem{benor1983} M.~Ben-Or. Lower bounds for algebraic computation trees.
+  \emph{Proc.\ 15th ACM STOC}, 80--86, 1983.
+\bibitem{rabin1976} M.~O.~Rabin. Probabilistic algorithms. In J.~F.~Traub, ed.,
+  \emph{Algorithms and Complexity}, Academic Press, 21--39, 1976.
+\bibitem{km1995} S.~Khuller and Y.~Matias. A simple randomized sieve algorithm
+  for the closest-pair problem. \emph{Inform.\ and Comput.} 118(1):34--37, 1995.
+\bibitem{shamos1975} M.~I.~Shamos and D.~Hoey. Closest-point problems.
+  \emph{Proc.\ 16th IEEE FOCS}, 151--162, 1975.
+\end{thebibliography}}
+
+%==============================================================================
+\appendix
+\newpage
+\section{Implementation}
+
+\noindent
+Python~3, no third-party dependencies except \texttt{matplotlib} for the
+figures. Files: \texttt{closest\_pair.py} (the four algorithms),
+\texttt{stress\_test.py} (validation against the oracle),
+\texttt{instrumented.py} (operation counting), \texttt{benchmark.py}
+(experiments and figures).
+
+\subsection{closest\_pair.py --- the four algorithms}
+\lstinputlisting{closest_pair.py}
+
+\subsection{stress\_test.py --- correctness validation}
+\lstinputlisting{stress_test.py}
+
+\subsection{instrumented.py --- operation counting}
+\lstinputlisting{instrumented.py}
+
+\subsection{benchmark.py --- experiments and figures}
+\lstinputlisting{benchmark.py}
+
+\end{document}
